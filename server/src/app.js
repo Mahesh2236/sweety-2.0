@@ -159,6 +159,8 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
   });
 
   app.put("/api/readings/:id", auth, async (req, res) => {
+    if (!/^\d+$/.test(String(req.params.id)))
+      return res.status(400).json({ error: "Invalid reading ID." });
     const { date, slot, value } = req.body || {};
     const errors = validateReading({ date, slot, value });
     if (errors.length) return res.status(400).json({ errors });
@@ -166,7 +168,7 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
       const { rows } = await db.query(
         `UPDATE readings SET date=$1, slot=$2, value=$3 WHERE id=$4 AND user_id=$5
          RETURNING id, to_char(date,'YYYY-MM-DD') AS date, slot, value, created_at`,
-        [date, slot, Number(value), req.params.id, req.user.id]
+        [date, slot, Number(value), Number(req.params.id), req.user.id]
       );
       if (!rows.length) return res.status(404).json({ error: "Reading not found." });
       res.json(rows[0]);
@@ -178,9 +180,11 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
   });
 
   app.delete("/api/readings/:id", auth, async (req, res) => {
+    if (!/^\d+$/.test(String(req.params.id)))
+      return res.status(400).json({ error: "Invalid reading ID." });
     const { rows } = await db.query(
       "DELETE FROM readings WHERE id=$1 AND user_id=$2 RETURNING id",
-      [req.params.id, req.user.id]
+      [Number(req.params.id), req.user.id]
     );
     if (!rows.length) return res.status(404).json({ error: "Reading not found." });
     res.json({ deleted: true });
@@ -188,7 +192,7 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
 
   app.get("/api/reports/:type", auth, async (req, res) => {
     const range = reportRange(req.params.type, req.query.date);
-    if (!range) return res.status(400).json({ error: "Unknown report type." });
+    if (!range) return res.status(400).json({ error: "Invalid report type or date." });
     const { rows } = await db.query(
       `SELECT id, to_char(date,'YYYY-MM-DD') AS date, slot, value FROM readings
        WHERE user_id=$1 AND date BETWEEN $2 AND $3 ORDER BY date ASC, ${SLOT_ORDER}`,

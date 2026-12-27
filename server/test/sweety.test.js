@@ -29,10 +29,22 @@ test("stats: average 1 decimal + empty state", () => {
 });
 
 test("report ranges", () => {
+  assert.deepEqual(reportRange("daily", "2026-10-15", now),
+    { from: "2026-10-15", to: "2026-10-15" });
   assert.deepEqual(reportRange("month-to-date", null, now),
     { from: "2026-12-01", to: "2026-12-27" });
+  assert.deepEqual(reportRange("month-to-date", "2026-10-15", now),
+    { from: "2026-10-01", to: "2026-10-15" });
   assert.deepEqual(reportRange("previous-month", null, now),
     { from: "2026-11-01", to: "2026-11-30" });
+  assert.deepEqual(reportRange("previous-month", "2026-10-15", now),
+    { from: "2026-09-01", to: "2026-09-30" });
+  assert.deepEqual(reportRange("monthly", "2026-10-15", now),
+    { from: "2026-09-01", to: "2026-09-30" });
+  assert.deepEqual(reportRange("monthly", "2026-01-15", now),
+    { from: "2025-12-01", to: "2025-12-31" });
+  assert.equal(reportRange("daily", "2026-02-31", now), null);
+  assert.match(validateReading({ ...ok, date: "2026-02-31" }, now)[0], /valid date/);
 });
 
 // Minimal in-memory fake implementing the SQL shapes used by app.js,
@@ -129,6 +141,15 @@ test("API: register, CRUD, duplicate slot, isolation, report", async () => {
     const empty = await call("GET", "/api/reports/daily?date=2020-01-01", null, a.data.token);
     assert.equal(empty.data.stats.empty, true);
 
+    assert.equal((await call("PUT", "/api/readings/abc", { date: today, slot: "Morning fasting", value: 100 }, a.data.token)).status, 400);
+    assert.equal((await call("DELETE", "/api/readings/abc", null, a.data.token)).status, 400);
+    const mtd = await call("GET", "/api/reports/month-to-date?date=2026-10-15", null, a.data.token);
+    assert.equal(mtd.data.from, "2026-10-01");
+    assert.equal(mtd.data.to, "2026-10-15");
+    const monthly = await call("GET", "/api/reports/monthly?date=2026-10-15", null, a.data.token);
+    assert.equal(monthly.status, 200);
+    assert.equal(monthly.data.from, "2026-09-01");
+    assert.equal(monthly.data.to, "2026-09-30");
     assert.equal((await call("DELETE", `/api/readings/${r1.data.id}`, null, a.data.token)).status, 200);
     assert.equal((await call("GET", "/api/readings")).status, 401);
 

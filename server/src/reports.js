@@ -1,4 +1,4 @@
-import { todayISO } from "./validation.js";
+import { isValidISODate, todayISO } from "./validation.js";
 
 export function computeStats(values) {
   if (!values.length)
@@ -15,17 +15,20 @@ export function computeStats(values) {
 
 // Returns inclusive [from, to] ISO dates for a report type.
 export function reportRange(type, dateISO, now = new Date()) {
+  const hasDate = dateISO !== undefined && dateISO !== null && dateISO !== "";
+  if (hasDate && !isValidISODate(dateISO)) return null;
+  const refISO = hasDate ? dateISO : todayISO(now);
+
   if (type === "daily") {
-    const d = dateISO || todayISO(now);
-    return { from: d, to: d };
+    return { from: refISO, to: refISO };
   }
   if (type === "month-to-date") {
-    const to = todayISO(now);
-    return { from: `${to.slice(0, 8)}01`, to };
+    return { from: `${refISO.slice(0, 8)}01`, to: refISO };
   }
-  if (type === "previous-month") {
-    const first = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1));
-    const last = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 0));
+  if (type === "previous-month" || type === "monthly") {
+    const [year, month] = refISO.split("-").map(Number); // 1-based month
+    const first = new Date(Date.UTC(year, month - 2, 1));
+    const last = new Date(Date.UTC(year, month - 1, 0));
     return {
       from: first.toISOString().slice(0, 10),
       to: last.toISOString().slice(0, 10),
