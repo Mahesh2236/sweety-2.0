@@ -2,10 +2,14 @@ import pg from "pg";
 import dotenv from "dotenv";
 dotenv.config();
 
+const connectionString =
+  process.env.DATABASE_URL ||
+  "postgres://postgres:postgres@localhost:5432/sweety";
+const isLocalDb = /localhost|127\.0\.0\.1|sweety-postgres/.test(connectionString);
+
 export const pool = new pg.Pool({
-  connectionString:
-    process.env.DATABASE_URL ||
-    "postgres://postgres:postgres@localhost:5432/sweety",
+  connectionString,
+  ...(isLocalDb ? {} : { ssl: { rejectUnauthorized: false } }),
 });
 
 export const SCHEMA = `
