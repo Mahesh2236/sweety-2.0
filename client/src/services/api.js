@@ -9,6 +9,12 @@ export async function apiRequest(path, { method = "GET", body, token } = {}) {
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  const contentType = res.headers.get("content-type") || "";
+  if (res.ok && !contentType.includes("application/json")) {
+    throw new Error(
+      `API endpoint (${API_BASE || window.location.origin}${path}) did not return JSON. Check that VITE_API_BASE_URL points to your live backend URL.`
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || data.errors?.join(" ") || "Something went wrong.");

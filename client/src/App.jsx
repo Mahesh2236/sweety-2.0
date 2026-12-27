@@ -55,7 +55,7 @@ export default function App() {
         readingsApi.list(token),
         profileApi.get(token).catch(() => null),
       ]);
-      setReadings(fetchedReadings);
+      setReadings(Array.isArray(fetchedReadings) ? fetchedReadings : []);
       if (fetchedProfile) {
         localStorage.setItem("sweety-user", JSON.stringify(fetchedProfile));
         setUser(fetchedProfile);
@@ -119,14 +119,14 @@ export default function App() {
     if (id) await readingsApi.update(token, id, body);
     else await readingsApi.create(token, body);
     const updated = await readingsApi.list(token);
-    setReadings(updated);
+    setReadings(Array.isArray(updated) ? updated : []);
   };
 
   const handleDeleteReading = async (id) => {
     if (!confirm("Delete this glucose reading?")) return;
     await readingsApi.remove(token, id);
     const updated = await readingsApi.list(token);
-    setReadings(updated);
+    setReadings(Array.isArray(updated) ? updated : []);
   };
 
   const handleUpdateProfile = async (payload) => {
