@@ -54,7 +54,8 @@ body {
   padding: 0;
   min-height: 100vh;
   overflow-x: clip;
-  background: var(--bg);
+  background: linear-gradient(135deg, #ffe4e6 0%, #fff1f2 28%, #ffffff 52%, #ecfdf5 76%, #bbf7d0 100%);
+  background-attachment: fixed;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
