@@ -11,10 +11,12 @@ import {
 } from "../utils/glucose.js";
 import SummaryCard from "../components/SummaryCard.jsx";
 import SlotEntryGrid from "../components/SlotEntryGrid.jsx";
+import SweetyAiInsights from "../components/SweetyAiInsights.jsx";
 import { IconActivity, IconClock, IconTarget } from "../components/Icons.jsx";
 
 export default function DashboardPage({
   user,
+  token,
   readings,
   unit,
   thresholds,
@@ -140,6 +142,8 @@ export default function DashboardPage({
           onDelete={onDeleteReading}
         />
       </div>
+
+      <SweetyAiInsights token={token} unit={unit} readingsCount={readings.length} />
     </div>
   );
 }

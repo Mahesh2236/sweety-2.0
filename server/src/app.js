@@ -4,6 +4,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { validateReading, validateAuth } from "./validation.js";
 import { computeStats, reportRange } from "./reports.js";
+import { generateAiSummary } from "./aiService.js";
+import { getMissingSlotsToday, isValidTimeZone } from "./reminderScheduler.js";
+import { isFirebaseConfigured } from "./firebaseService.js";
 
 const SLOT_ORDER = `CASE slot WHEN 'Morning fasting' THEN 1 WHEN 'After breakfast' THEN 2 WHEN 'After lunch' THEN 3 ELSE 4 END`;
 
@@ -197,6 +200,91 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
       stats: computeStats(rows.map((r) => r.value)),
       readings: rows,
     });
+  });
+
+  // --- Sweety AI (additive endpoints, strictly scoped to req.user.id) ---
+  app.get("/api/ai/summary", auth, async (req, res) => {
+    const period = req.query.period === "monthly" ? "monthly" : "weekly";
+    const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const { rows } = await db.query(
+      "SELECT id, unit, low_threshold, high_threshold, timezone FROM users WHERE id=$1",
+      [req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "User not found." });
+    const result = await generateAiSummary({ db, user: rows[0], period, refresh });
+    if (!result) return res.status(400).json({ error: "Invalid period." });
+    res.json(result);
+  });
+
+  app.get("/api/reminders/preferences", auth, async (req, res) => {
+    const { rows } = await db.query(
+      "SELECT id, reminders_enabled, timezone FROM users WHERE id=$1",
+      [req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "User not found." });
+    const { rows: tokenRows } = await db.query(
+      "SELECT COUNT(*)::int AS count FROM push_tokens WHERE user_id=$1",
+      [req.user.id]
+    );
+    res.json({
+      reminders_enabled: Boolean(rows[0].reminders_enabled),
+      timezone: rows[0].timezone || "Asia/Kolkata",
+      registered_devices: tokenRows[0]?.count || 0,
+      firebase_configured: isFirebaseConfigured(),
+    });
+  });
+
+  app.put("/api/reminders/preferences", auth, async (req, res) => {
+    const { reminders_enabled, timezone } = req.body || {};
+    const enabled = Boolean(reminders_enabled);
+    const tz = timezone ? String(timezone).trim() : "Asia/Kolkata";
+    if (!isValidTimeZone(tz)) {
+      return res.status(400).json({ error: "Invalid timezone (use IANA format, e.g. Asia/Kolkata)." });
+    }
+    const { rows } = await db.query(
+      "UPDATE users SET reminders_enabled=$1, timezone=$2 WHERE id=$3 RETURNING reminders_enabled, timezone",
+      [enabled, tz, req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "User not found." });
+    res.json({
+      reminders_enabled: Boolean(rows[0].reminders_enabled),
+      timezone: rows[0].timezone,
+      firebase_configured: isFirebaseConfigured(),
+    });
+  });
+
+  app.get("/api/reminders/upcoming", auth, async (req, res) => {
+    const { rows } = await db.query(
+      "SELECT id, timezone FROM users WHERE id=$1",
+      [req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "User not found." });
+    const data = await getMissingSlotsToday({ db, user: rows[0] });
+    res.json(data);
+  });
+
+  app.post("/api/reminders/tokens", auth, async (req, res) => {
+    const { token: deviceToken, platform = "web" } = req.body || {};
+    if (!deviceToken || typeof deviceToken !== "string" || deviceToken.trim().length < 10) {
+      return res.status(400).json({ error: "Valid push token is required." });
+    }
+    const safePlatform = ["web", "android", "ios"].includes(platform) ? platform : "web";
+    await db.query(
+      `INSERT INTO push_tokens (user_id, token, platform) VALUES ($1,$2,$3)
+       ON CONFLICT (token) DO UPDATE SET user_id=EXCLUDED.user_id, platform=EXCLUDED.platform`,
+      [req.user.id, deviceToken.trim(), safePlatform]
+    );
+    res.status(201).json({ registered: true });
+  });
+
+  app.delete("/api/reminders/tokens", auth, async (req, res) => {
+    const { token: deviceToken } = req.body || {};
+    if (!deviceToken) return res.status(400).json({ error: "Token is required." });
+    await db.query("DELETE FROM push_tokens WHERE user_id=$1 AND token=$2", [
+      req.user.id,
+      String(deviceToken).trim(),
+    ]);
+    res.json({ removed: true });
   });
 
   app.use((err, _req, res, _next) => {

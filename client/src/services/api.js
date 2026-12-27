@@ -38,3 +38,14 @@ export const profileApi = {
   update: (token, body) => apiRequest("/api/profile", { method: "PUT", body, token }),
   updatePassword: (token, body) => apiRequest("/api/profile/password", { method: "PUT", body, token }),
 };
+
+export const aiApi = {
+  summary: (token, period = "weekly", refresh = false) =>
+    apiRequest(`/api/ai/summary?period=${encodeURIComponent(period)}${refresh ? "&refresh=1" : ""}`, { token }),
+};
+
+export const remindersApi = {
+  getPreferences: (token) => apiRequest("/api/reminders/preferences", { token }),
+  updatePreferences: (token, body) => apiRequest("/api/reminders/preferences", { method: "PUT", body, token }),
+  upcoming: (token) => apiRequest("/api/reminders/upcoming", { token }),
+};

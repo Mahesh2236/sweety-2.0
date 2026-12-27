@@ -167,6 +167,7 @@ export default function App() {
         <section id="dashboard" className="scroll-section">
           <DashboardPage
             user={user}
+            token={token}
             readings={readings}
             unit={unit}
             thresholds={thresholds}

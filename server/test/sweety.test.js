@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { validateReading } from "../src/validation.js";
 import { computeStats, reportRange } from "../src/reports.js";
 import { createApp } from "../src/app.js";
+import { computePeriodAnalytics, generateAiSummary, getPeriodWindow } from "../src/aiService.js";
+import { getDueMissingSlots, getLocalDateAndMinutes, runReminderCheck } from "../src/reminderScheduler.js";
+import { sendReminderPush } from "../src/firebaseService.js";
 
 const now = new Date("2026-12-27T10:00:00Z");
 const ok = { date: "2026-12-27", slot: "Morning fasting", value: 120 };
@@ -142,4 +145,127 @@ test("API: register, CRUD, duplicate slot, isolation, report", async () => {
     assert.equal(upd.data.user.low_threshold, 75);
     assert.equal(upd.data.user.high_threshold, 165);
   } finally { server.close(); }
+});
+
+test("Sweety AI: analytics, fallback, mock Gemini summary & caching", async () => {
+  const fixedNow = new Date("2026-12-27T08:00:00Z"); // 13:30 IST
+  const win = getPeriodWindow("weekly", fixedNow, "Asia/Kolkata");
+  assert.equal(win.from, "2026-12-21");
+  assert.equal(win.to, "2026-12-27");
+
+  const sampleReadings = [
+    { id: 1, date: "2026-12-27", slot: "Morning fasting", value: 100 },
+    { id: 2, date: "2026-12-27", slot: "After lunch", value: 210 },
+    { id: 3, date: "2026-12-26", slot: "Morning fasting", value: 60 },
+  ];
+  const analytics = computePeriodAnalytics(sampleReadings, win, { low: 70, high: 180 });
+  assert.equal(analytics.totalReadings, 3);
+  assert.equal(analytics.expectedReadings, 28);
+  assert.equal(analytics.missingReadings, 25);
+  assert.equal(analytics.normalCount, 1);
+  assert.equal(analytics.highCount, 1);
+  assert.equal(analytics.lowCount, 1);
+  assert.equal(analytics.missingBySlot["Morning fasting"], 5);
+  assert.equal(analytics.missingBySlot["After breakfast"], 7);
+
+  // Minimal fake DB for ai_summaries + readings
+  const cache = [];
+  const db = {
+    async query(sql, p = []) {
+      if (sql.includes("FROM readings")) return { rows: sampleReadings };
+      if (sql.includes("FROM ai_summaries")) {
+        return { rows: cache.filter((c) => c.user_id === p[0] && c.period_type === p[1] && c.period_key === p[2]) };
+      }
+      if (sql.includes("INSERT INTO ai_summaries")) {
+        const idx = cache.findIndex((c) => c.user_id === p[0] && c.period_type === p[1] && c.period_key === p[2]);
+        const row = { user_id: p[0], period_type: p[1], period_key: p[2], summary_text: p[3], reading_count: p[5], generated_at: fixedNow };
+        if (idx >= 0) cache[idx] = row; else cache.push(row);
+        return { rows: [row] };
+      }
+      throw new Error("unexpected SQL: " + sql);
+    },
+  };
+  const user = { id: 1, unit: "mg/dl", low_threshold: 70, high_threshold: 180, timezone: "Asia/Kolkata" };
+
+  // Fallback when AI client unavailable
+  const fb = await generateAiSummary({ db, user, period: "weekly", now: fixedNow, aiClient: null });
+  assert.equal(fb.source, "fallback");
+  assert.equal(fb.aiAvailable, false);
+  assert.match(fb.summary, /\*\*3\*\* of \*\*28\*\*/);
+
+  // Fallback when Gemini throws
+  const failingAi = { models: { async generateContent() { throw new Error("boom"); } } };
+  const errFb = await generateAiSummary({ db, user, period: "weekly", now: fixedNow, aiClient: failingAi });
+  assert.equal(errFb.source, "fallback");
+  assert.equal(errFb.aiAvailable, false);
+
+  // Mock Gemini call + cache hit
+  let calls = 0;
+  const mockAi = {
+    models: {
+      async generateContent() {
+        calls++;
+        return { text: "Mock Gemini summary based only on your statistics." };
+      },
+    },
+  };
+  const g1 = await generateAiSummary({ db, user, period: "weekly", now: fixedNow, aiClient: mockAi });
+  assert.equal(g1.source, "gemini");
+  assert.equal(calls, 1);
+  const g2 = await generateAiSummary({ db, user, period: "weekly", now: fixedNow, aiClient: mockAi });
+  assert.equal(g2.source, "gemini-cached");
+  assert.equal(calls, 1);
+});
+
+test("Sweety AI: reminders timezone, duplicate prevention & privacy-safe push", async () => {
+  const now = new Date("2026-12-27T06:30:00Z"); // 12:00 IST -> After breakfast (11:30) due, Morning fasting (09:00) within 3h window
+  const local = getLocalDateAndMinutes(now, "Asia/Kolkata");
+  assert.equal(local.date, "2026-12-27");
+  assert.equal(local.minutesNow, 12 * 60);
+
+  const due = getDueMissingSlots({ minutesNow: local.minutesNow, loggedSlots: ["Morning fasting"] });
+  assert.deepEqual(due, ["After breakfast"]);
+
+  const logs = [];
+  const pushed = [];
+  const mockMessaging = {
+    async sendEachForMulticast(msg) {
+      pushed.push(msg);
+      return { successCount: msg.tokens.length, failureCount: 0, responses: msg.tokens.map(() => ({ success: true })) };
+    },
+  };
+
+  // Verify privacy: no glucose values anywhere in push payload
+  const pushRes = await sendReminderPush({ tokens: ["tok-1234567890"], slot: "After breakfast", messaging: mockMessaging });
+  assert.equal(pushRes.sent, 1);
+  const serialized = JSON.stringify(pushed[0]);
+  assert.match(serialized, /After breakfast/);
+  assert.doesNotMatch(serialized, /mg\/dl|mmol|value|\b\d{3}\b/i);
+
+  const db = {
+    async query(sql, p = []) {
+      if (sql.includes("FROM users WHERE reminders_enabled")) return { rows: [{ id: 7, timezone: "Asia/Kolkata" }] };
+      if (sql.includes("SELECT slot FROM readings")) return { rows: [{ slot: "Morning fasting" }] };
+      if (sql.includes("SELECT token FROM push_tokens")) return { rows: [{ token: "tok-1234567890" }] };
+      if (sql.includes("INSERT INTO reminder_logs")) {
+        if (logs.some((l) => l.user_id === p[0] && l.date === p[1] && l.slot === p[2])) return { rows: [] };
+        const row = { id: logs.length + 1, user_id: p[0], date: p[1], slot: p[2], status: "pending" };
+        logs.push(row);
+        return { rows: [{ id: row.id }] };
+      }
+      if (sql.includes("UPDATE reminder_logs")) {
+        const l = logs.find((x) => x.id === p[1]);
+        if (l) l.status = p[0];
+        return { rows: [] };
+      }
+      throw new Error("unexpected SQL: " + sql);
+    },
+  };
+
+  const run1 = await runReminderCheck({ db, now, messaging: mockMessaging });
+  assert.equal(run1.sent, 1);
+  // Running again immediately must NOT send a duplicate reminder
+  const run2 = await runReminderCheck({ db, now, messaging: mockMessaging });
+  assert.equal(run2.sent, 0);
+  assert.equal(run2.skipped, 1);
 });
