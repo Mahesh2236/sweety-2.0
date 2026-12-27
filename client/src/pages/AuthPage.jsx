@@ -14,9 +14,12 @@ export default function AuthPage({ onAuth }) {
     setError("");
     setSubmitting(true);
     try {
+      const email = form.email.trim();
+      const password = form.password.trim();
+      const name = form.name.trim();
       const data = mode === "login"
-        ? await authApi.login({ email: form.email, password: form.password })
-        : await authApi.register(form);
+        ? await authApi.login({ email, password })
+        : await authApi.register({ name, email, password });
       onAuth(data);
     } catch (err) {
       setError(err.message);

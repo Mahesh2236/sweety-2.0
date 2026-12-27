@@ -43,7 +43,10 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
   });
 
   app.post("/api/auth/register", async (req, res) => {
-    const { name, email, password } = req.body || {};
+    const raw = req.body || {};
+    const name = typeof raw.name === "string" ? raw.name.trim() : raw.name;
+    const email = typeof raw.email === "string" ? raw.email.trim() : raw.email;
+    const password = typeof raw.password === "string" ? raw.password.trim() : raw.password;
     const errors = validateAuth({ name, email, password }, { requireName: true });
     if (errors.length) return res.status(400).json({ errors });
     try {
@@ -51,7 +54,7 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
       const { rows } = await db.query(
         `INSERT INTO users (name, email, password_hash) VALUES ($1,$2,$3)
          RETURNING id, name, email, unit, low_threshold, high_threshold, created_at`,
-        [name.trim(), email.trim().toLowerCase(), hash]
+        [name, email.toLowerCase(), hash]
       );
       const user = publicUser(rows[0]);
       res.status(201).json({ token: sign(user), user });
@@ -62,11 +65,13 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
   });
 
   app.post("/api/auth/login", async (req, res) => {
-    const { email, password } = req.body || {};
+    const raw = req.body || {};
+    const email = typeof raw.email === "string" ? raw.email.trim() : raw.email;
+    const password = typeof raw.password === "string" ? raw.password.trim() : raw.password;
     const errors = validateAuth({ email, password });
     if (errors.length) return res.status(400).json({ errors });
     const { rows } = await db.query("SELECT * FROM users WHERE email=$1", [
-      email.trim().toLowerCase(),
+      email.toLowerCase(),
     ]);
     const user = rows[0];
     if (!user || !(await bcrypt.compare(password, user.password_hash)))
@@ -111,7 +116,9 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
   });
 
   app.put("/api/profile/password", auth, async (req, res) => {
-    const { currentPassword, newPassword } = req.body || {};
+    const raw = req.body || {};
+    const currentPassword = typeof raw.currentPassword === "string" ? raw.currentPassword.trim() : raw.currentPassword;
+    const newPassword = typeof raw.newPassword === "string" ? raw.newPassword.trim() : raw.newPassword;
     if (!currentPassword) return res.status(400).json({ error: "Current password is required." });
     if (!newPassword || newPassword.length < 6)
       return res.status(400).json({ error: "New password must be at least 6 characters." });
