@@ -1,0 +1,119 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateReading } from "../src/validation.js";
+import { computeStats, reportRange } from "../src/reports.js";
+import { createApp } from "../src/app.js";
+
+const now = new Date("2026-12-27T10:00:00Z");
+const ok = { date: "2026-12-27", slot: "Morning fasting", value: 120 };
+
+test("validation: boundaries", () => {
+  assert.deepEqual(validateReading({ ...ok, value: 40 }, now), []);
+  assert.deepEqual(validateReading({ ...ok, value: 600 }, now), []);
+  assert.match(validateReading({ ...ok, value: 39 }, now)[0], /40 and 600/);
+  assert.match(validateReading({ ...ok, value: 601 }, now)[0], /40 and 600/);
+  assert.match(validateReading({ ...ok, value: 120.5 }, now)[0], /whole number/);
+  assert.match(validateReading({ ...ok, value: "" }, now)[0], /required/);
+  assert.match(validateReading({ ...ok, date: "2026-12-28" }, now)[0], /future/);
+  assert.match(validateReading({ ...ok, slot: "Midnight" }, now)[0], /Slot must be/);
+});
+
+test("stats: average 1 decimal + empty state", () => {
+  assert.deepEqual(computeStats([100, 121]),
+    { count: 2, highest: 121, lowest: 100, average: 110.5, empty: false });
+  assert.equal(computeStats([]).empty, true);
+  assert.equal(computeStats([]).average, null);
+});
+
+test("report ranges", () => {
+  assert.deepEqual(reportRange("month-to-date", null, now),
+    { from: "2026-12-01", to: "2026-12-27" });
+  assert.deepEqual(reportRange("previous-month", null, now),
+    { from: "2026-11-01", to: "2026-11-30" });
+});
+
+// Minimal in-memory fake implementing the SQL shapes used by app.js,
+// so API behaviour (auth, isolation, duplicate slot) is testable without Postgres.
+function fakeDb() {
+  const users = [], readings = [];
+  let uid = 1, rid = 1;
+  return {
+    users, readings,
+    async query(sql, p = []) {
+      if (sql.includes("INSERT INTO users")) {
+        if (users.some((u) => u.email === p[1])) { const e = new Error("dup"); e.code = "23505"; throw e; }
+        const u = { id: uid++, name: p[0], email: p[1], password_hash: p[2] };
+        users.push(u); return { rows: [{ id: u.id, name: u.name, email: u.email }] };
+      }
+      if (sql.includes("SELECT * FROM users")) return { rows: users.filter((u) => u.email === p[0]) };
+      if (sql.includes("COUNT(*)")) return { rows: [{ count: readings.filter((r) => r.user_id === p[0] && r.date === p[1]).length }] };
+      if (sql.includes("INSERT INTO readings")) {
+        if (readings.some((r) => r.user_id === p[0] && r.date === p[1] && r.slot === p[2])) {
+          const e = new Error("dup"); e.code = "23505"; throw e;
+        }
+        const r = { id: rid++, user_id: p[0], date: p[1], slot: p[2], value: p[3] };
+        readings.push(r); return { rows: [r] };
+      }
+      if (sql.includes("UPDATE readings")) {
+        const r = readings.find((x) => x.id == p[3] && x.user_id === p[4]);
+        if (!r) return { rows: [] };
+        Object.assign(r, { date: p[0], slot: p[1], value: p[2] }); return { rows: [r] };
+      }
+      if (sql.includes("DELETE FROM readings")) {
+        const i = readings.findIndex((x) => x.id == p[0] && x.user_id === p[1]);
+        return { rows: i < 0 ? [] : readings.splice(i, 1) };
+      }
+      if (sql.includes("BETWEEN"))
+        return { rows: readings.filter((r) => r.user_id === p[0] && r.date >= p[1] && r.date <= p[2]) };
+      if (sql.includes("FROM readings"))
+        return { rows: readings.filter((r) => r.user_id === p[0]) };
+      throw new Error("unexpected SQL: " + sql);
+    },
+  };
+}
+
+test("API: register, CRUD, duplicate slot, isolation, report", async () => {
+  const server = createApp(fakeDb(), "test-secret").listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, token) => {
+    const res = await fetch(base + path, {
+      method, headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
+      body: body && JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const a = await call("POST", "/api/auth/register", { name: "A", email: "a@test.com", password: "secret1" });
+    assert.equal(a.status, 201);
+    const b = await call("POST", "/api/auth/register", { name: "B", email: "b@test.com", password: "secret1" });
+    const login = await call("POST", "/api/auth/login", { email: "a@test.com", password: "secret1" });
+    assert.equal(login.status, 200);
+    assert.equal((await call("POST", "/api/auth/login", { email: "a@test.com", password: "wrongpass" })).status, 401);
+
+    const r1 = await call("POST", "/api/readings", { date: today, slot: "Morning fasting", value: 100 }, a.data.token);
+    assert.equal(r1.status, 201);
+    const dup = await call("POST", "/api/readings", { date: today, slot: "Morning fasting", value: 110 }, a.data.token);
+    assert.equal(dup.status, 409);
+    const bad = await call("POST", "/api/readings", { date: today, slot: "After lunch", value: 601 }, a.data.token);
+    assert.equal(bad.status, 400);
+    await call("POST", "/api/readings", { date: today, slot: "After dinner", value: 121 }, a.data.token);
+
+    // Isolation: user B sees nothing, cannot delete A's reading.
+    assert.deepEqual((await call("GET", "/api/readings", null, b.data.token)).data, []);
+    assert.equal((await call("DELETE", `/api/readings/${r1.data.id}`, null, b.data.token)).status, 404);
+
+    const edit = await call("PUT", `/api/readings/${r1.data.id}`,
+      { date: today, slot: "Morning fasting", value: 99 }, a.data.token);
+    assert.equal(edit.data.value, 99);
+
+    const report = await call("GET", "/api/reports/daily", null, a.data.token);
+    assert.equal(report.data.stats.count, 2);
+    assert.equal(report.data.stats.average, 110); // (99+121)/2
+    const empty = await call("GET", "/api/reports/daily?date=2020-01-01", null, a.data.token);
+    assert.equal(empty.data.stats.empty, true);
+
+    assert.equal((await call("DELETE", `/api/readings/${r1.data.id}`, null, a.data.token)).status, 200);
+    assert.equal((await call("GET", "/api/readings")).status, 401);
+  } finally { server.close(); }
+});
