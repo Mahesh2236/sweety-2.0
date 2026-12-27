@@ -53,7 +53,9 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  background: var(--bg);
+  overflow-x: clip;
+  background: linear-gradient(135deg, #ffe4e6 0%, #fff1f2 28%, #ffffff 52%, #ecfdf5 76%, #bbf7d0 100%);
+  background-attachment: fixed;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
@@ -350,6 +352,8 @@ h1, h2, h3, p {
   border-radius: var(--radius);
   padding: 22px;
   box-shadow: var(--shadow);
+  min-width: 0;
+  max-width: 100%;
 }
 .card-header {
   display: flex;
@@ -627,6 +631,9 @@ select:focus {
 }
 .inline-alert span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .alert-error {
   background: var(--high-soft);
@@ -1468,13 +1475,16 @@ html {
 .onepage-stack {
   display: grid;
   gap: 36px;
+  min-width: 0;
 }
 .scroll-section {
   scroll-margin-top: 24px;
+  min-width: 0;
 }
 .section-block {
   display: grid;
   gap: 16px;
+  min-width: 0;
 }
 .section-heading {
   display: flex;
@@ -1561,6 +1571,17 @@ html {
 .cal-cell-compact {
   min-height: 58px;
   padding: 6px 7px;
+}
+.monthly-card,
+.readings-report-card,
+.sub-panel,
+.table-wrap,
+.chart-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.header-actions {
+  max-width: 100%;
 }
 .cal-day-strip {
   margin-top: 16px;
@@ -1801,6 +1822,30 @@ html {
 }
 
 @media (max-width: 640px) {
+  .page-container {
+    padding: 14px 12px 86px;
+  }
+  .card {
+    padding: 16px 14px;
+  }
+  .period-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .period-title {
+    min-width: 0;
+    flex: 1;
+    font-size: 13px;
+  }
+  .header-actions {
+    width: 100%;
+  }
+  .donut-layout {
+    gap: 14px;
+  }
+  .slot-input-row {
+    flex-wrap: wrap;
+  }
   .kpi-grid,
   .kpi-grid-3,
   .slots-grid,
