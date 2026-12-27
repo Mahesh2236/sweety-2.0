@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 const SLOTS = ["Morning fasting", "After breakfast", "After lunch", "After dinner"];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -14,65 +14,6 @@ async function api(path, { method = "GET", body, token } = {}) {
   return data;
 }
 
-/* Floating CSS-only 3D scene behind every screen: glossy orbs, morphing
-   blobs and a perspective grid floor. Purely decorative. */
-function Scene() {
-  return (
-    <div className="scene" aria-hidden="true">
-      <div className="blob blob-1" />
-      <div className="blob blob-2" />
-      <div className="orb orb-1" />
-      <div className="orb orb-2" />
-      <div className="orb orb-3" />
-      <div className="orb orb-4" />
-      <div className="grid-floor" />
-    </div>
-  );
-}
-
-/* Subtle pointer-driven 3D tilt for glass cards (disabled for touch /
-   reduced-motion users via CSS). */
-function useTilt() {
-  const ref = useRef(null);
-  const onMouseMove = (e) => {
-    const el = ref.current;
-    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const r = el.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width - 0.5;
-    const y = (e.clientY - r.top) / r.height - 0.5;
-    el.style.setProperty("--ry", `${(x * 7).toFixed(2)}deg`);
-    el.style.setProperty("--rx", `${(-y * 7).toFixed(2)}deg`);
-  };
-  const onMouseLeave = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.setProperty("--rx", "0deg");
-    el.style.setProperty("--ry", "0deg");
-  };
-  return { ref, onMouseMove, onMouseLeave };
-}
-
-/* Animated count-up for the report stat cards. */
-function CountUp({ value, decimals = 0 }) {
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    if (value == null) return;
-    const target = Number(value);
-    const start = performance.now();
-    const duration = 750;
-    let frame;
-    const tick = (now) => {
-      const t = Math.min((now - start) / duration, 1);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setShown(target * eased);
-      if (t < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [value]);
-  return <>{shown.toFixed(decimals)}</>;
-}
-
 const valueClass = (v) => (v < 70 ? "value-low" : v > 180 ? "value-high" : "value-ok");
 
 export default function App() {
@@ -86,10 +27,6 @@ export default function App() {
   const [reportType, setReportType] = useState("daily");
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
-  const authTilt = useTilt();
-  const addTilt = useTilt();
-  const reportTilt = useTilt();
-  const listTilt = useTilt();
 
   const load = async () => {
     if (!token) return;
@@ -133,10 +70,8 @@ export default function App() {
   };
 
   if (!user) return (
-    <>
-      <Scene />
       <main className="auth-wrap">
-        <section className="card narrow tilt" {...authTilt}>
+        <section className="card narrow">
           <div className="logo-drop" aria-hidden="true" />
           <h1>Sweety</h1>
           <p className="tagline">Blood Glucose Tracker</p>
@@ -165,13 +100,10 @@ export default function App() {
           <span className="demo-pill">Demo: demo@sweety.local / demo1234 (after seed)</span>
         </section>
       </main>
-    </>
   );
 
   const stats = report?.stats;
   return (
-    <>
-      <Scene />
       <main>
         <header className="topbar">
           <div className="brand">
@@ -189,7 +121,7 @@ export default function App() {
         </header>
         {error && <p className="error">{error}</p>}
 
-        <section className="card tilt" {...addTilt}>
+        <section className="card">
           <h2>{editing ? "Edit reading" : "Add reading"}</h2>
           <form className="row" onSubmit={submitReading}>
             <label className="field"><span>Date</span>
@@ -215,7 +147,7 @@ export default function App() {
           </form>
         </section>
 
-        <section className="card tilt" {...reportTilt}>
+        <section className="card">
           <h2>Reports</h2>
           <div className="row tabs">
             {[["daily", "Daily"], ["month-to-date", "Month to date"], ["previous-month", "Previous month"]].map(([t, label]) => (
@@ -230,10 +162,10 @@ export default function App() {
             </div>
           ) : stats && (
             <div className="stats">
-              <div className="stat stat-count"><b><CountUp value={stats.count} /></b><span>Readings</span></div>
-              <div className="stat stat-high"><b><CountUp value={stats.highest} /></b><span>Highest</span></div>
-              <div className="stat stat-low"><b><CountUp value={stats.lowest} /></b><span>Lowest</span></div>
-              <div className="stat stat-avg"><b><CountUp value={stats.average} decimals={1} /></b><span>Average mg/dl</span></div>
+              <div className="stat stat-count"><b>{stats.count}</b><span>Readings</span></div>
+              <div className="stat stat-high"><b>{stats.highest}</b><span>Highest</span></div>
+              <div className="stat stat-low"><b>{stats.lowest}</b><span>Lowest</span></div>
+              <div className="stat stat-avg"><b>{stats.average}</b><span>Average mg/dl</span></div>
             </div>
           )}
           {reportType === "daily" && report?.readings?.length > 0 && (
@@ -245,7 +177,7 @@ export default function App() {
           )}
         </section>
 
-        <section className="card tilt" {...listTilt}>
+        <section className="card">
           <h2>My readings</h2>
           {!readings.length ? (
             <div className="empty-state">
@@ -275,6 +207,5 @@ export default function App() {
           )}
         </section>
       </main>
-    </>
   );
 }
