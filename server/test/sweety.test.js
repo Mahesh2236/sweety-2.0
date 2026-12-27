@@ -42,10 +42,23 @@ function fakeDb() {
     async query(sql, p = []) {
       if (sql.includes("INSERT INTO users")) {
         if (users.some((u) => u.email === p[1])) { const e = new Error("dup"); e.code = "23505"; throw e; }
-        const u = { id: uid++, name: p[0], email: p[1], password_hash: p[2] };
-        users.push(u); return { rows: [{ id: u.id, name: u.name, email: u.email }] };
+        const u = { id: uid++, name: p[0], email: p[1], password_hash: p[2], unit: "mg/dl", low_threshold: 70, high_threshold: 180, created_at: new Date().toISOString() };
+        users.push(u); return { rows: [{ ...u }] };
       }
-      if (sql.includes("SELECT * FROM users")) return { rows: users.filter((u) => u.email === p[0]) };
+      if (sql.includes("SELECT * FROM users WHERE email=")) return { rows: users.filter((u) => u.email === p[0]) };
+      if (sql.includes("SELECT * FROM users WHERE id=")) return { rows: users.filter((u) => u.id === p[0]) };
+      if (sql.includes("FROM users WHERE id=")) return { rows: users.filter((u) => u.id === p[0]) };
+      if (sql.includes("UPDATE users SET name=")) {
+        const u = users.find((x) => x.id === p[4]);
+        if (!u) return { rows: [] };
+        Object.assign(u, { name: p[0], unit: p[1], low_threshold: p[2], high_threshold: p[3] });
+        return { rows: [{ ...u }] };
+      }
+      if (sql.includes("UPDATE users SET password_hash=")) {
+        const u = users.find((x) => x.id === p[1]);
+        if (u) u.password_hash = p[0];
+        return { rows: [] };
+      }
       if (sql.includes("COUNT(*)")) return { rows: [{ count: readings.filter((r) => r.user_id === p[0] && r.date === p[1]).length }] };
       if (sql.includes("INSERT INTO readings")) {
         if (readings.some((r) => r.user_id === p[0] && r.date === p[1] && r.slot === p[2])) {
@@ -115,5 +128,18 @@ test("API: register, CRUD, duplicate slot, isolation, report", async () => {
 
     assert.equal((await call("DELETE", `/api/readings/${r1.data.id}`, null, a.data.token)).status, 200);
     assert.equal((await call("GET", "/api/readings")).status, 401);
+
+    // Profile & settings update
+    const prof = await call("GET", "/api/profile", null, a.data.token);
+    assert.equal(prof.status, 200);
+    assert.equal(prof.data.unit, "mg/dl");
+    const updBad = await call("PUT", "/api/profile", { name: "A", unit: "mg/dl", low_threshold: 180, high_threshold: 120 }, a.data.token);
+    assert.equal(updBad.status, 400);
+    const upd = await call("PUT", "/api/profile", { name: "Alice", unit: "mmol/L", low_threshold: 75, high_threshold: 165 }, a.data.token);
+    assert.equal(upd.status, 200);
+    assert.equal(upd.data.user.name, "Alice");
+    assert.equal(upd.data.user.unit, "mmol/L");
+    assert.equal(upd.data.user.low_threshold, 75);
+    assert.equal(upd.data.user.high_threshold, 165);
   } finally { server.close(); }
 });

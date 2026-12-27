@@ -1,0 +1,40 @@
+export async function apiRequest(path, { method = "GET", body, token } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token && { Authorization: `Bearer ${token}` }),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || data.errors?.join(" ") || "Something went wrong.");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export const authApi = {
+  login: (body) => apiRequest("/api/auth/login", { method: "POST", body }),
+  register: (body) => apiRequest("/api/auth/register", { method: "POST", body }),
+};
+
+export const readingsApi = {
+  list: (token) => apiRequest("/api/readings", { token }),
+  create: (token, body) => apiRequest("/api/readings", { method: "POST", body, token }),
+  update: (token, id, body) => apiRequest(`/api/readings/${id}`, { method: "PUT", body, token }),
+  remove: (token, id) => apiRequest(`/api/readings/${id}`, { method: "DELETE", token }),
+};
+
+export const reportsApi = {
+  get: (token, type, date) =>
+    apiRequest(`/api/reports/${type}${date ? `?date=${encodeURIComponent(date)}` : ""}`, { token }),
+};
+
+export const profileApi = {
+  get: (token) => apiRequest("/api/profile", { token }),
+  update: (token, body) => apiRequest("/api/profile", { method: "PUT", body, token }),
+  updatePassword: (token, body) => apiRequest("/api/profile/password", { method: "PUT", body, token }),
+};

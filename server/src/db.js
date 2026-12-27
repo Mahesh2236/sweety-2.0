@@ -24,4 +24,7 @@ CREATE TABLE IF NOT EXISTS readings (
   value INTEGER NOT NULL CHECK (value >= 40 AND value <= 600),
   created_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE (user_id, date, slot)
-);`;
+);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'mg/dl' CHECK (unit IN ('mg/dl','mmol/L'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS low_threshold INTEGER NOT NULL DEFAULT 70 CHECK (low_threshold >= 40 AND low_threshold <= 150);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS high_threshold INTEGER NOT NULL DEFAULT 180 CHECK (high_threshold >= 100 AND high_threshold <= 400);`;

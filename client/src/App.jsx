@@ -1,211 +1,239 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { profileApi, readingsApi } from "./services/api.js";
+import { getThresholds } from "./utils/glucose.js";
+import Layout from "./components/Layout.jsx";
+import AuthPage from "./pages/AuthPage.jsx";
+import DashboardPage from "./pages/DashboardPage.jsx";
+import MyReadingsPage from "./pages/MyReadingsPage.jsx";
+import MonthlyReportsPage from "./pages/MonthlyReportsPage.jsx";
+import CalendarPage from "./pages/CalendarPage.jsx";
+import ProfileSettingsPage from "./pages/ProfileSettingsPage.jsx";
+import { IconAlert, IconX } from "./components/Icons.jsx";
 
-const SLOTS = ["Morning fasting", "After breakfast", "After lunch", "After dinner"];
-const today = () => new Date().toISOString().slice(0, 10);
-
-async function api(path, { method = "GET", body, token } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
-    body: body && JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || data.errors?.join(" ") || "Something went wrong.");
-  return data;
-}
-
-const valueClass = (v) => (v < 70 ? "value-low" : v > 180 ? "value-high" : "value-ok");
+const SECTION_IDS = ["dashboard", "readings", "monthly", "calendar"];
 
 export default function App() {
-  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("sweety-user") || "null"));
-  const [token, setToken] = useState(localStorage.getItem("sweety-token") || "");
-  const [mode, setMode] = useState("login");
-  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("sweety-user") || "null");
+    } catch {
+      return null;
+    }
+  });
+  const [token, setToken] = useState(() => localStorage.getItem("sweety-token") || "");
+  const [activeSection, setActiveSection] = useState("dashboard");
+  const [profileOpen, setProfileOpen] = useState(false);
   const [readings, setReadings] = useState([]);
-  const [form, setForm] = useState({ date: today(), slot: SLOTS[0], value: "" });
-  const [editing, setEditing] = useState(null);
-  const [reportType, setReportType] = useState("daily");
-  const [report, setReport] = useState(null);
-  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [globalError, setGlobalError] = useState("");
 
-  const load = async () => {
+  const persistSession = (newToken, newUser) => {
+    localStorage.setItem("sweety-token", newToken);
+    localStorage.setItem("sweety-user", JSON.stringify(newUser));
+    setToken(newToken);
+    setUser(newUser);
+  };
+
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem("sweety-token");
+    localStorage.removeItem("sweety-user");
+    setToken("");
+    setUser(null);
+    setReadings([]);
+    setGlobalError("");
+    setProfileOpen(false);
+    setActiveSection("dashboard");
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const refreshData = useCallback(async () => {
     if (!token) return;
+    setLoading(true);
+    setGlobalError("");
     try {
-      setReadings(await api("/api/readings", { token }));
-      setReport(await api(`/api/reports/${reportType}`, { token }));
-    } catch (e) { setError(e.message); }
+      const [fetchedReadings, fetchedProfile] = await Promise.all([
+        readingsApi.list(token),
+        profileApi.get(token).catch(() => null),
+      ]);
+      setReadings(fetchedReadings);
+      if (fetchedProfile) {
+        localStorage.setItem("sweety-user", JSON.stringify(fetchedProfile));
+        setUser(fetchedProfile);
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        handleLogout();
+      } else {
+        setGlobalError(err.message);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [token, handleLogout]);
+
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
+
+  useEffect(() => {
+    if (!profileOpen) return;
+    const onKey = (e) => { if (e.key === "Escape") setProfileOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [profileOpen]);
+
+  // Smooth scroll-spy: highlight sidebar item matching visible section while scrolling.
+  useEffect(() => {
+    if (!user || !token) return;
+    const handleScroll = () => {
+      const scrollPos = window.scrollY + 140;
+      let current = SECTION_IDS[0];
+      for (const id of SECTION_IDS) {
+        const el = document.getElementById(id);
+        if (el && el.offsetTop <= scrollPos) current = id;
+      }
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) {
+        current = SECTION_IDS[SECTION_IDS.length - 1];
+      }
+      setActiveSection(current);
+    };
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, [user, token]);
+
+  const scrollToSection = useCallback((id) => {
+    setActiveSection(id);
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleAuth = ({ token: nextToken, user: nextUser }) => {
+    persistSession(nextToken, nextUser);
+    setActiveSection("dashboard");
+    window.scrollTo({ top: 0 });
   };
-  useEffect(() => { load(); }, [token, reportType]);
 
-  const submitAuth = async (e) => {
-    e.preventDefault(); setError("");
-    try {
-      const data = await api(`/api/auth/${mode}`, { method: "POST", body: authForm });
-      localStorage.setItem("sweety-token", data.token);
-      localStorage.setItem("sweety-user", JSON.stringify(data.user));
-      setToken(data.token); setUser(data.user);
-    } catch (err) { setError(err.message); }
+  const handleSaveReading = async ({ id, date, slot, value }) => {
+    const body = { date, slot, value };
+    if (id) await readingsApi.update(token, id, body);
+    else await readingsApi.create(token, body);
+    const updated = await readingsApi.list(token);
+    setReadings(updated);
   };
 
-  const logout = () => {
-    localStorage.removeItem("sweety-token"); localStorage.removeItem("sweety-user");
-    setToken(""); setUser(null); setReadings([]); setReport(null);
+  const handleDeleteReading = async (id) => {
+    if (!confirm("Delete this glucose reading?")) return;
+    await readingsApi.remove(token, id);
+    const updated = await readingsApi.list(token);
+    setReadings(updated);
   };
 
-  const submitReading = async (e) => {
-    e.preventDefault(); setError("");
-    const body = { ...form, value: form.value === "" ? "" : Number(form.value) };
-    try {
-      if (editing) await api(`/api/readings/${editing}`, { method: "PUT", body, token });
-      else await api("/api/readings", { method: "POST", body, token });
-      setEditing(null); setForm({ date: today(), slot: SLOTS[0], value: "" });
-      load();
-    } catch (err) { setError(err.message); }
+  const handleUpdateProfile = async (payload) => {
+    const res = await profileApi.update(token, payload);
+    persistSession(res.token || token, res.user);
   };
 
-  const remove = async (id) => {
-    if (!confirm("Delete this reading?")) return;
-    try { await api(`/api/readings/${id}`, { method: "DELETE", token }); load(); }
-    catch (err) { setError(err.message); }
+  const handleUpdatePassword = async (payload) => {
+    await profileApi.updatePassword(token, payload);
   };
 
-  if (!user) return (
-      <main className="auth-wrap">
-        <section className="card narrow">
-          <div className="logo-drop" aria-hidden="true" />
-          <h1>Sweety</h1>
-          <p className="tagline">Blood Glucose Tracker</p>
-          {error && <p className="error">{error}</p>}
-          <form onSubmit={submitAuth}>
-            {mode === "register" && (
-              <label className="field"><span>Name</span>
-                <input placeholder="Your name" value={authForm.name} required
-                  onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} />
-              </label>)}
-            <label className="field"><span>Email</span>
-              <input placeholder="you@example.com" type="email" value={authForm.email} required
-                onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} />
-            </label>
-            <label className="field"><span>Password</span>
-              <input placeholder="Password" type="password" value={authForm.password} required
-                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} />
-            </label>
-            <button>{mode === "login" ? "Login" : "Create account"}</button>
-          </form>
-          <p className="sub">
-            {mode === "login" ? "New here? " : "Already registered? "}
-            <a href="#" onClick={(e) => { e.preventDefault(); setMode(mode === "login" ? "register" : "login"); }}>
-              {mode === "login" ? "Create account" : "Login"}</a>
-          </p>
-          <span className="demo-pill">Demo: demo@sweety.local / demo1234 (after seed)</span>
-        </section>
-      </main>
-  );
+  if (!user || !token) {
+    return <AuthPage onAuth={handleAuth} />;
+  }
 
-  const stats = report?.stats;
+  const unit = user.unit || "mg/dl";
+  const thresholds = getThresholds(user);
+
   return (
-      <main>
-        <header className="topbar">
-          <div className="brand">
-            <div className="logo-drop small" aria-hidden="true" />
-            <div>
-              <h1>Sweety</h1>
-              <small>Blood Glucose Tracker</small>
-            </div>
-          </div>
-          <span className="user-chip">
-            <span className="avatar">{(user.name || "?").trim().charAt(0).toUpperCase()}</span>
-            Hi {user.name}
-          </span>
-          <button className="ghost" onClick={logout}>Logout</button>
-        </header>
-        {error && <p className="error">{error}</p>}
+    <Layout
+      activePage={activeSection}
+      onNavigate={scrollToSection}
+      onOpenProfile={() => setProfileOpen(true)}
+      user={user}
+      onLogout={handleLogout}
+    >
+      {globalError && (
+        <div className="inline-alert alert-error global-alert" role="alert">
+          <IconAlert size={18} />
+          <span>{globalError}</span>
+          <button type="button" className="alert-dismiss" onClick={() => setGlobalError("")} aria-label="Dismiss error">
+            <IconX size={16} />
+          </button>
+        </div>
+      )}
 
-        <section className="card">
-          <h2>{editing ? "Edit reading" : "Add reading"}</h2>
-          <form className="row" onSubmit={submitReading}>
-            <label className="field"><span>Date</span>
-              <input type="date" max={today()} value={form.date} required
-                onChange={(e) => setForm({ ...form, date: e.target.value })} />
-            </label>
-            <label className="field"><span>Slot</span>
-              <select value={form.slot} onChange={(e) => setForm({ ...form, slot: e.target.value })}>
-                {SLOTS.map((s) => <option key={s}>{s}</option>)}
-              </select>
-            </label>
-            <label className="field"><span>Glucose mg/dl</span>
-              <input type="number" placeholder="40–600" value={form.value} required
-                onChange={(e) => setForm({ ...form, value: e.target.value })} />
-            </label>
-            <button className="add-btn">{editing ? "Save" : "Add"}</button>
-            {editing && (
-              <button type="button" className="ghost add-btn"
-                onClick={() => { setEditing(null); setForm({ date: today(), slot: SLOTS[0], value: "" }); }}>
-                Cancel
+      <div className="onepage-stack">
+        <section id="dashboard" className="scroll-section">
+          <DashboardPage
+            user={user}
+            readings={readings}
+            unit={unit}
+            thresholds={thresholds}
+            onSaveReading={handleSaveReading}
+            onDeleteReading={handleDeleteReading}
+            onNavigate={scrollToSection}
+          />
+        </section>
+
+        <section id="readings" className="scroll-section">
+          <MyReadingsPage
+            readings={readings}
+            unit={unit}
+            thresholds={thresholds}
+            loading={loading}
+          />
+        </section>
+
+        <section id="monthly" className="scroll-section">
+          <MonthlyReportsPage
+            user={user}
+            readings={readings}
+            unit={unit}
+            thresholds={thresholds}
+            loading={loading}
+          />
+        </section>
+
+        <section id="calendar" className="scroll-section">
+          <CalendarPage
+            readings={readings}
+            unit={unit}
+            thresholds={thresholds}
+          />
+        </section>
+      </div>
+
+      {/* Top-right Profile & Settings Slide-over Drawer */}
+      {profileOpen && (
+        <div
+          className="modal-backdrop profile-drawer-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Profile and Settings"
+          onClick={() => setProfileOpen(false)}
+        >
+          <div className="profile-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Profile &amp; Settings</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setProfileOpen(false)}
+                aria-label="Close Profile and Settings"
+              >
+                <IconX size={20} />
               </button>
-            )}
-          </form>
-        </section>
-
-        <section className="card">
-          <h2>Reports</h2>
-          <div className="row tabs">
-            {[["daily", "Daily"], ["month-to-date", "Month to date"], ["previous-month", "Previous month"]].map(([t, label]) => (
-              <button key={t} className={`tab ${reportType === t ? "active" : ""}`}
-                onClick={() => setReportType(t)}>{label}</button>
-            ))}
+            </div>
+            <ProfileSettingsPage
+              user={user}
+              onUpdateProfile={handleUpdateProfile}
+              onUpdatePassword={handleUpdatePassword}
+              onLogout={handleLogout}
+            />
           </div>
-          {stats?.empty ? (
-            <div className="empty-state">
-              <div className="logo-drop" aria-hidden="true" />
-              <p className="sub">No readings in this period yet.</p>
-            </div>
-          ) : stats && (
-            <div className="stats">
-              <div className="stat stat-count"><b>{stats.count}</b><span>Readings</span></div>
-              <div className="stat stat-high"><b>{stats.highest}</b><span>Highest</span></div>
-              <div className="stat stat-low"><b>{stats.lowest}</b><span>Lowest</span></div>
-              <div className="stat stat-avg"><b>{stats.average}</b><span>Average mg/dl</span></div>
-            </div>
-          )}
-          {reportType === "daily" && report?.readings?.length > 0 && (
-            <div className="slot-list">
-              {report.readings.map((r) => (
-                <span key={r.id} className="slot-chip">{r.slot}: <b>{r.value} mg/dl</b></span>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="card">
-          <h2>My readings</h2>
-          {!readings.length ? (
-            <div className="empty-state">
-              <div className="logo-drop" aria-hidden="true" />
-              <p className="sub">No readings yet. Add your first one above.</p>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Date</th><th>Slot</th><th>Value</th><th></th></tr></thead>
-                <tbody>{readings.map((r) => (
-                  <tr key={r.id}>
-                    <td>{r.date}</td>
-                    <td>{r.slot}</td>
-                    <td><span className={`value-pill ${valueClass(r.value)}`}>{r.value} mg/dl</span></td>
-                    <td className="actions">
-                      <button className="small ghost"
-                        onClick={() => { setEditing(r.id); setForm({ date: r.date, slot: r.slot, value: r.value }); }}>
-                        Edit
-                      </button>{" "}
-                      <button className="small danger" onClick={() => remove(r.id)}>Delete</button>
-                    </td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </main>
+        </div>
+      )}
+    </Layout>
   );
 }
