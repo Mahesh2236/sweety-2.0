@@ -197,11 +197,19 @@ VITE_FIREBASE_VAPID_KEY=
 
 ---
 
-## Local Setup
+## Step-by-Step Setup
 
-Prerequisites: **Node.js 18+** and **PostgreSQL** (local install or Docker).
+Prerequisites: **Node.js 18+**, **Git**, and **PostgreSQL** (local install or Docker).
 
-### 1. Start PostgreSQL (example using Docker)
+### 1. Clone the repository
+```bash
+git clone https://github.com/Mahesh2236/sweety-2.0.git
+cd sweety-2.0
+git checkout notification    # Use main if you want the default branch
+```
+
+### 2. Start PostgreSQL
+**Option A — Docker (recommended):**
 ```bash
 docker run -d --name sweety-postgres \
   -e POSTGRES_USER=postgres \
@@ -209,26 +217,66 @@ docker run -d --name sweety-postgres \
   -e POSTGRES_DB=sweety \
   -p 5432:5432 postgres:15-alpine
 ```
+*(If port `5432` is already in use, map `-p 5433:5432` and update `DATABASE_URL` in `server/.env` to port `5433`.)*
 
-### 2. Backend
+**Option B — Local PostgreSQL:**
+```sql
+CREATE DATABASE sweety;
+```
+
+### 3. Configure and run the Backend
 ```bash
 cd server
-cp ../.env.example .env      # Edit DATABASE_URL, JWT_SECRET, and optional AI/Firebase vars
+cp ../.env.example .env      # On PowerShell: Copy-Item ..\.env.example .env
+# Edit server/.env -> set DATABASE_URL and a strong random JWT_SECRET
 npm install
 npm run init-db              # Create/migrate tables (idempotent)
 npm run seed                 # Optional: create demo user + sample readings
-npm run dev                  # API on http://localhost:4000
+npm run dev                  # API starts on http://localhost:4000
 ```
+Verify: open `http://localhost:4000/api/health` → should return `{"ok":true}`.
 
-### 3. Frontend (new terminal)
+### 4. Configure and run the Frontend (new terminal)
 ```bash
 cd client
-cp .env.example .env         # Optional: add Firebase Web Push keys
+cp .env.example .env         # On PowerShell: Copy-Item .env.example .env
 npm install
-npm run dev                  # App on http://localhost:5173
+npm run dev                  # App starts on http://localhost:5173
 ```
+*(If port `5173` is already in use, run `npm run dev -- --port 5175 --strictPort`.)*
 
-**Demo login (after `npm run seed`):** `demo@sweety.local` / `demo1234`
+Open **http://localhost:5173/** and sign in:
+- **Demo account (after `npm run seed`):** `demo@sweety.local` / `demo1234`
+- Or click **Create account** to register your own account.
+
+### 5. (Optional) Enable Gemini AI Summaries
+1. Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
+2. Add it to `server/.env`:
+   ```env
+   GEMINI_API_KEY=your_key_here
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+3. Restart the backend so `dotenv` reloads `server/.env`.
+
+### 6. (Optional) Enable Firebase Push Notifications
+1. In **Firebase Console → Project settings → Service accounts**, click **Generate new private key** and save the file as `server/firebase-service-account.json` (gitignored).
+2. In `server/.env`, set:
+   ```env
+   FIREBASE_SERVICE_ACCOUNT_PATH=./firebase-service-account.json
+   ```
+3. In **Firebase Console → Project settings → General → Your apps → Web (`</>`)**, copy the 6 config values into `client/.env`.
+4. In **Cloud Messaging → Web Push certificates**, generate a key pair and set `VITE_FIREBASE_VAPID_KEY` in `client/.env`.
+5. Restart both backend and frontend, then open **Dashboard → Sweety AI Insights → Reminders → Enable browser notifications → Allow → Send test notification**.
+
+### 7. (Optional) View Database in Browser (Adminer)
+```bash
+docker network create sweety-net
+docker network connect sweety-net sweety-postgres
+docker run -d --name sweety-adminer --network sweety-net \
+  -e ADMINER_DEFAULT_SERVER=sweety-postgres \
+  -p 8082:8080 adminer
+```
+Open `http://localhost:8082/` → System: `PostgreSQL`, Server: `sweety-postgres`, Username: `postgres`, Password: `postgres`, Database: `sweety`.
 
 ---
 
