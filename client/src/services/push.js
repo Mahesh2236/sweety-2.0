@@ -1,5 +1,9 @@
-import { initializeApp, getApps } from "firebase/app";
-import { deleteInstallations, getInstallations } from "firebase/installations";
+import { deleteApp, getApps, initializeApp } from "firebase/app";
+import {
+  deleteInstallations,
+  getInstallations,
+  getToken as getInstallationsToken,
+} from "firebase/installations";
 import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
 
 const firebaseConfig = {
@@ -27,12 +31,25 @@ function getOrInitApp() {
   return getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 }
 
+function deleteDb(name) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(name);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 async function resetStalePushState(app, registration) {
   try {
     const existingSub = await registration.pushManager.getSubscription();
     if (existingSub) await existingSub.unsubscribe();
   } catch {
-    // Ignore unsubscribe errors and continue with fresh installation
+    // Ignore unsubscribe errors
   }
   try {
     await deleteInstallations(getInstallations(app));
@@ -40,13 +57,14 @@ async function resetStalePushState(app, registration) {
     // Ignore missing installation record
   }
   try {
-    if (typeof indexedDB !== "undefined") {
-      indexedDB.deleteDatabase("firebase-installations-database");
-      indexedDB.deleteDatabase("firebase-messaging-database");
-    }
+    await deleteApp(app);
   } catch {
-    // Best-effort cleanup
+    // Ignore deleteApp errors
   }
+  await Promise.all([
+    deleteDb("firebase-installations-database"),
+    deleteDb("firebase-messaging-database"),
+  ]);
 }
 
 export async function registerBrowserPushToken() {
@@ -73,6 +91,11 @@ export async function registerBrowserPushToken() {
   await navigator.serviceWorker.ready;
 
   const app = getOrInitApp();
+  const installations = getInstallations(app);
+
+  // Force-refresh FIS auth token before calling FCM registrations so stale cached tokens cannot 401.
+  await getInstallationsToken(installations, true).catch(() => {});
+
   const messaging = getMessaging(app);
   let fcmToken;
   try {
@@ -81,22 +104,17 @@ export async function registerBrowserPushToken() {
       serviceWorkerRegistration: registration,
     });
   } catch (err) {
-    const msg = String(err?.message || err);
-    if (
-      msg.includes("token-subscribe-failed") ||
-      msg.includes("token-update-failed") ||
-      msg.includes("OAuth 2")
-    ) {
-      // Stale Firebase Installations / Push subscription from an earlier deploy: reset once and retry.
-      await resetStalePushState(app, registration);
-      fcmToken = await getToken(messaging, {
-        vapidKey,
-        serviceWorkerRegistration: registration,
-      });
-    } else {
-      throw err;
-    }
+    console.warn("Initial FCM getToken failed, resetting stale push state:", err?.code || err?.message);
+    await resetStalePushState(app, registration);
+    const freshApp = initializeApp(firebaseConfig);
+    await getInstallationsToken(getInstallations(freshApp), true);
+    const freshMessaging = getMessaging(freshApp);
+    fcmToken = await getToken(freshMessaging, {
+      vapidKey,
+      serviceWorkerRegistration: registration,
+    });
   }
+
   if (!fcmToken) {
     throw new Error("Could not obtain a push notification token from Firebase.");
   }
