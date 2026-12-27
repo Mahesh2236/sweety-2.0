@@ -9,9 +9,9 @@
   --font:"Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
 }
 *{box-sizing:border-box;font-family:var(--font)}
-body{margin:0;min-height:100vh;color:var(--ink);background:#fff}
+body{margin:0;min-height:100vh;color:var(--ink);background:linear-gradient(135deg,#ffe4e6 0%,#fff1f2 28%,#ffffff 52%,#ecfdf5 76%,#bbf7d0 100%);background-attachment:fixed}
 main{max-width:880px;margin:0 auto;padding:28px 18px 56px}
-.auth-wrap{min-height:100vh;display:grid;place-items:center;padding:28px 18px;background:linear-gradient(180deg,#fff 55%,var(--red-soft))}
+.auth-wrap{min-height:100vh;display:grid;place-items:center;padding:28px 18px;background:linear-gradient(135deg,#fecdd3 0%,#fff1f2 32%,#ffffff 55%,#d1fae5 82%,#a7f3d0 100%)}
 .card{background:var(--white);border:1px solid var(--border);border-radius:var(--radius);padding:26px;margin:20px 0;box-shadow:var(--shadow)}
 .narrow{width:min(420px,100%);margin:0 auto;text-align:center;padding:38px 34px 30px;border-color:var(--red-border)}
 .logo-drop{width:64px;height:64px;margin:0 auto 16px;position:relative;border-radius:4px 50% 50% 50%;transform:rotate(45deg);background:linear-gradient(145deg,#f87171,var(--red) 55%,var(--red-dark));box-shadow:0 10px 22px rgba(217,35,35,.25)}
