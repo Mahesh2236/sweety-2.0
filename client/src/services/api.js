@@ -48,4 +48,7 @@ export const remindersApi = {
   getPreferences: (token) => apiRequest("/api/reminders/preferences", { token }),
   updatePreferences: (token, body) => apiRequest("/api/reminders/preferences", { method: "PUT", body, token }),
   upcoming: (token) => apiRequest("/api/reminders/upcoming", { token }),
+  registerToken: (token, body) => apiRequest("/api/reminders/tokens", { method: "POST", body, token }),
+  removeToken: (token, body) => apiRequest("/api/reminders/tokens", { method: "DELETE", body, token }),
+  sendTest: (token) => apiRequest("/api/reminders/test", { method: "POST", token }),
 };
