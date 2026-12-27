@@ -13,7 +13,7 @@ services:
     plan: free
     rootDir: server
     buildCommand: npm install
-    startCommand: npm run init-db && npm start
+    startCommand: npm run init-db && npm run seed && npm start
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
