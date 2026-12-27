@@ -34,12 +34,12 @@ export function validateReading({ date, slot, value }, now = new Date()) {
   else if (!SLOTS.includes(slot))
     errors.push(`Slot must be one of: ${SLOTS.join(", ")}.`);
 
-  if (value === undefined || value === null || value === "")
+  if (value === undefined || value === null || String(value).trim() === "")
     errors.push("Glucose value is required.");
   else if (!Number.isInteger(Number(value)) || String(value).trim() !== String(Number(value)))
     errors.push("Glucose value must be a whole number.");
   else if (Number(value) < 40 || Number(value) > 600)
-    errors.push("Glucose value must be between 40 and 600 mg/dl.");
+    errors.push("Value must be between 40 and 600 mg/dl.");
 
   return errors;
 }
