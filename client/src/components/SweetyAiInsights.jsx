@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { aiApi, remindersApi } from "../services/api.js";
+import { isWebPushConfigured, listenForegroundMessages, registerBrowserPushToken } from "../services/push.js";
 import { formatNumber } from "../utils/glucose.js";
 import { IconAlert, IconCheck } from "./Icons.jsx";
 
@@ -51,11 +52,14 @@ export default function SweetyAiInsights({ token, unit, readingsCount }) {
   const [prefs, setPrefs] = useState({
     reminders_enabled: false,
     timezone: "Asia/Kolkata",
+    registered_devices: 0,
     firebase_configured: false,
   });
   const [upcoming, setUpcoming] = useState(null);
   const [savingPrefs, setSavingPrefs] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [prefsMsg, setPrefsMsg] = useState("");
+  const webPushReady = isWebPushConfigured();
 
   const loadSummary = useCallback(
     async (refresh = false) => {
@@ -77,6 +81,32 @@ export default function SweetyAiInsights({ token, unit, readingsCount }) {
   useEffect(() => {
     loadSummary(false);
   }, [loadSummary, readingsCount]);
+
+  useEffect(() => {
+    let unsub = () => {};
+    listenForegroundMessages(async (payload) => {
+      const title = payload.notification?.title || "Sweety Reminder";
+      const body = payload.notification?.body || "Time to log your reading.";
+      try {
+        if ("serviceWorker" in navigator && Notification.permission === "granted") {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification(title, {
+            body,
+            tag: `sweety-fg-${Date.now()}`,
+            requireInteraction: true,
+          });
+        } else if ("Notification" in window && Notification.permission === "granted") {
+          new Notification(title, { body });
+        }
+      } catch {
+        // Fallback to in-app alert banner below
+      }
+      setPrefsMsg(`${title}: ${body}`);
+    }).then((fn) => {
+      if (typeof fn === "function") unsub = fn;
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     if (!showReminders || !token) return;
@@ -116,6 +146,37 @@ export default function SweetyAiInsights({ token, unit, readingsCount }) {
       setError(err.message);
     } finally {
       setSavingPrefs(false);
+    }
+  };
+
+  const handleEnableBrowserPush = async () => {
+    setPushBusy(true);
+    setPrefsMsg("");
+    setError("");
+    try {
+      const fcmToken = await registerBrowserPushToken();
+      await remindersApi.registerToken(token, { token: fcmToken, platform: "web" });
+      const updated = await remindersApi.getPreferences(token);
+      setPrefs(updated);
+      setPrefsMsg("Browser notifications enabled on this device.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    setPrefsMsg("");
+    setError("");
+    try {
+      const res = await remindersApi.sendTest(token);
+      setPrefsMsg(`Test notification sent to ${res.sent} device${res.sent === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -272,6 +333,36 @@ export default function SweetyAiInsights({ token, unit, readingsCount }) {
                 </span>
               ))}
             </div>
+          )}
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={pushBusy || !webPushReady}
+              onClick={handleEnableBrowserPush}
+            >
+              {pushBusy ? "Working…" : "Enable browser notifications"}
+            </button>
+            {prefs.registered_devices > 0 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={pushBusy || !prefs.firebase_configured}
+                onClick={handleTestPush}
+              >
+                Send test notification
+              </button>
+            )}
+            <small className="field-hint">
+              {prefs.registered_devices} device{prefs.registered_devices === 1 ? "" : "s"} registered
+            </small>
+          </div>
+
+          {!webPushReady && (
+            <small className="field-hint">
+              Browser push config is not set yet — copy client/.env.example to client/.env and add your Firebase Web App config + VAPID key.
+            </small>
           )}
 
           {!prefs.firebase_configured && (

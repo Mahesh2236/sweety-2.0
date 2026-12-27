@@ -6,7 +6,7 @@ import { validateReading, validateAuth } from "./validation.js";
 import { computeStats, reportRange } from "./reports.js";
 import { generateAiSummary } from "./aiService.js";
 import { getMissingSlotsToday, isValidTimeZone } from "./reminderScheduler.js";
-import { isFirebaseConfigured } from "./firebaseService.js";
+import { isFirebaseConfigured, sendReminderPush } from "./firebaseService.js";
 
 const SLOT_ORDER = `CASE slot WHEN 'Morning fasting' THEN 1 WHEN 'After breakfast' THEN 2 WHEN 'After lunch' THEN 3 ELSE 4 END`;
 
@@ -285,6 +285,27 @@ export function createApp(db, jwtSecret = process.env.JWT_SECRET || "dev-secret-
       String(deviceToken).trim(),
     ]);
     res.json({ removed: true });
+  });
+
+  app.post("/api/reminders/test", auth, async (req, res) => {
+    const { rows: tokenRows } = await db.query(
+      "SELECT token FROM push_tokens WHERE user_id=$1",
+      [req.user.id]
+    );
+    const tokens = tokenRows.map((t) => t.token);
+    if (!tokens.length) {
+      return res.status(400).json({ error: "No browser/device registered yet. Enable browser notifications first." });
+    }
+    const result = await sendReminderPush({ tokens, slot: "scheduled" });
+    if (result.invalidTokens?.length) {
+      for (const bad of result.invalidTokens) {
+        await db.query("DELETE FROM push_tokens WHERE user_id=$1 AND token=$2", [req.user.id, bad]);
+      }
+    }
+    if (!result.sent) {
+      return res.status(502).json({ error: `Push notification failed (${result.status}).` });
+    }
+    res.json({ sent: result.sent });
   });
 
   app.use((err, _req, res, _next) => {

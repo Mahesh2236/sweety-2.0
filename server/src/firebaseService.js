@@ -66,11 +66,24 @@ export async function sendReminderPush({ tokens, slot, messaging = undefined }) 
   const client = messaging !== undefined ? messaging : getFirebaseMessaging();
   if (!client) return { sent: 0, invalidTokens: [], status: "firebase_not_configured" };
 
+  const title = "Sweety Reminder";
+  const body = slot === "scheduled"
+    ? "Test notification — your Sweety reminders are working!"
+    : `Time to log your ${slot} reading.`;
+
   const message = {
     tokens,
-    notification: {
-      title: "Sweety Reminder",
-      body: `Time to log your ${slot} reading.`,
+    notification: { title, body },
+    webpush: {
+      headers: { Urgency: "high" },
+      notification: {
+        title,
+        body,
+        requireInteraction: true,
+      },
+      fcmOptions: {
+        link: "/",
+      },
     },
     data: {
       type: "reading_reminder",
